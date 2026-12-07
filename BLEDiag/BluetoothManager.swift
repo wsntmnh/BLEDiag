@@ -153,6 +153,11 @@ final class BluetoothManager: NSObject, ObservableObject {
         return true
     }
 
+    /// 所有可读特征（按服务顺序），供“读取全部”逐个读
+    var readableCharacteristics: [CBCharacteristic] {
+        services.flatMap { $0.characteristics }.filter { $0.canRead }.map { $0.characteristic }
+    }
+
     // MARK: - 报告
 
     /// 整份服务/特征报告（纯文本，复制后发给 Muse 分析）
@@ -171,6 +176,11 @@ final class BluetoothManager: NSObject, ObservableObject {
                 var line = "  特征 \(ch.uuidString)（\(ch.shortName)）[\(ch.propertiesText)]"
                 if let value = ch.value, !value.isEmpty {
                     line += " = \(HexUtils.hexString(from: value))"
+                    // 可读文本（如设备信息里的型号、固件版本）顺带附上 ASCII，方便直接看
+                    let ascii = HexUtils.asciiString(from: value)
+                    if ascii.contains(where: { $0 != "." }) {
+                        line += "  (\(ascii))"
+                    }
                 }
                 lines.append(line)
             }
