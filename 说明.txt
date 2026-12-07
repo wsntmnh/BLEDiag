@@ -1,0 +1,14 @@
+蓝牙诊断 BLEDiag — iOS 蓝牙诊断工具
+
+版本：1.0.0 (build 1)
+Bundle ID：com.shidongliang.blediag
+显示名：蓝牙诊断
+
+用途：为车易升 OBD 盒子（蓝牙名 CheYiShengH，型号 CVS-8132H2）探路，
+扫描、连接，列出盒子开放的蓝牙服务和特征，读写/订阅，复制报告。
+
+用法：盒子通电 → 打开 App → 开始扫描 → 点 CheYiShengH 连接 →
+看服务/特征列表 → 点“复制报告”发给 Muse 分析。
+
+安装：未签名 IPA，用 Sideloadly / AltStore 以 Apple ID 自签安装。
+首次打开会请求蓝牙权限。
