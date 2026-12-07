@@ -158,6 +158,76 @@ struct ContentView: View {
                     }
                 }
             }
+
+            Section {
+                Button {
+                    if bluetooth.isCapturingAds {
+                        bluetooth.stopAdvertisementCapture()
+                    } else {
+                        bluetooth.startAdvertisementCapture()
+                    }
+                } label: {
+                    HStack {
+                        Spacer()
+                        Text(bluetooth.isCapturingAds ? "停止抓广播" : "抓广播（看耳机电量）")
+                            .font(.system(size: 17, weight: .semibold))
+                        Spacer()
+                    }
+                }
+                .disabled(bluetooth.bluetoothState != .poweredOn)
+                if !bluetooth.advertisements.isEmpty {
+                    Button {
+                        UIPasteboard.general.string = bluetooth.makeAdvertisementReport()
+                        withAnimation { showCopied = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                            withAnimation { showCopied = false }
+                        }
+                    } label: {
+                        Label("复制广播报告", systemImage: "doc.on.doc")
+                    }
+                }
+            } header: {
+                Text("广播")
+            } footer: {
+                Text("AirPods 的电量不在 GATT 里，在蓝牙广播的厂商数据里。点抓广播，打开耳机盒盖靠近手机，就能看到左/右/盒的电量。")
+            }
+
+            if !bluetooth.advertisements.isEmpty {
+                Section(header: Text("抓到的广播（\(bluetooth.advertisements.count)）")) {
+                    ForEach(bluetooth.advertisements) { ad in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(ad.name ?? "未知设备")
+                                    .font(.system(size: 16, weight: ad.isAirPods ? .bold : .regular))
+                                if ad.isAirPods {
+                                    Text("AirPods")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.green))
+                                }
+                                Spacer()
+                                Text("\(ad.rssi) dBm")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(.secondary)
+                            }
+                            Text(ad.peripheralID.uuidString)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                            Text("厂商数据：\(ad.manufacturerHex)")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundColor(.blue)
+                                .lineLimit(3)
+                            if let battery = ad.airPodsBattery {
+                                Text("电量：\(battery)")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(.green)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
