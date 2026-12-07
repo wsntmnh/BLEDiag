@@ -1,6 +1,6 @@
 蓝牙诊断 BLEDiag — iOS 蓝牙诊断工具
 
-版本：1.0.3 (build 4)
+版本：1.0.4 (build 5)
 Bundle ID：com.shidongliang.blediag
 显示名：蓝牙诊断
 
@@ -12,6 +12,9 @@ Bundle ID：com.shidongliang.blediag
 新增“读取全部并复制”：把每个可读特征都读一遍（每个最多等 1 秒），
 再把带值的完整报告复制出来，发给 Muse 分析。适合 AirPods 这类
 私有特征：不用一个一个点读。
+新增“抓广播（看耳机电量）”：AirPods 的电量不在 GATT 里，在蓝牙广播的
+厂商数据里。点抓广播，打开耳机盒盖靠近手机，就能看到左/右/盒的电量
+（Apple 厂商数据 0x004C 类型 0x07 解码），还能复制广播报告发给 Muse。
 
 安装：未签名 IPA，用 Sideloadly / AltStore 以 Apple ID 自签安装。
 首次打开会请求蓝牙权限。
