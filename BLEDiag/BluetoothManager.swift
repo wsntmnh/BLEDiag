@@ -51,6 +51,49 @@ struct DiscoveredService: Identifiable {
     var shortName: String { BLEUUIDNames.name(for: service.uuid) }
 }
 
+/// 抓到的一条蓝牙广播（扫描时收到的 advertisementData）
+struct Advertisement: Identifiable {
+    let id = UUID()
+    let peripheralID: UUID
+    var name: String?
+    var rssi: Int
+    var manufacturerData: Data?
+    var serviceUUIDs: [String] = []
+    var lastSeen = Date()
+
+    /// 厂商数据十六进制
+    var manufacturerHex: String {
+        guard let data = manufacturerData, !data.isEmpty else { return "—" }
+        return HexUtils.hexString(from: data)
+    }
+
+    /// Apple AirPods 广播解码（厂商 0x004C，类型 0x07）。
+    /// 格式（公开逆向结果）：4C 00 | 07 | 19 | … | 左电量 | 右电量 | 盒电量 | …
+    /// 电量字节：第 10 / 11 / 12 字节（从厂商数据开头数），低 4 位是电量（0–10，×10 得百分比，
+    /// 0xF 表示未连接），bit7（0x80）表示正在充电。
+    var airPodsBattery: String? {
+        guard let data = manufacturerData, data.count >= 13 else { return nil }
+        // 前两字节是厂商 ID（小端 4C 00 = Apple 0x004C），第三字节是类型 0x07
+        guard data[0] == 0x4C, data[1] == 0x00, data[2] == 0x07 else { return nil }
+        func decode(_ byte: UInt8) -> String {
+            let level = byte & 0x0F
+            let charging = (byte & 0x80) != 0
+            if level == 0x0F { return "—" }
+            return "\(level * 10)%\(charging ? "⚡" : "")"
+        }
+        let left = decode(data[10])
+        let right = decode(data[11])
+        let case_ = decode(data[12])
+        return "左 \(left) · 右 \(right) · 盒 \(case_)"
+    }
+
+    /// 是否是 AirPods 广播
+    var isAirPods: Bool {
+        guard let data = manufacturerData, data.count >= 3 else { return false }
+        return data[0] == 0x4C && data[1] == 0x00 && data[2] == 0x07
+    }
+}
+
 final class BluetoothManager: NSObject, ObservableObject {
     /// 车易升 OBD 盒子的蓝牙广播名
     static let targetName = "CheYiShengH"
@@ -71,6 +114,9 @@ final class BluetoothManager: NSObject, ObservableObject {
     /// 收到的数据（通知 / 读取回来的值），最新在前
     @Published var events: [BLEEvent] = []
     @Published var statusMessage = ""
+    /// 抓到的广播（按外设去重，最新在前）
+    @Published var advertisements: [Advertisement] = []
+    @Published var isCapturingAds = false
 
     private var central: CBCentralManager!
     private var pendingPeripheral: CBPeripheral?
@@ -104,6 +150,53 @@ final class BluetoothManager: NSObject, ObservableObject {
         } else {
             statusMessage = "扫到 \(discovered.count) 个设备"
         }
+    }
+
+    // MARK: - 抓广播
+
+    /// 开始抓广播：允许重复上报（AirPods 每秒广播多次），记录每个外设的厂商数据。
+    /// 电量就在广播里（Apple 厂商数据 0x004C 类型 0x07），GATT 里没有。
+    func startAdvertisementCapture() {
+        guard bluetoothState == .poweredOn else {
+            statusMessage = "蓝牙未开启"
+            return
+        }
+        advertisements = []
+        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
+        isCapturingAds = true
+        statusMessage = "正在抓广播…把耳机盒盖打开，靠近手机"
+    }
+
+    func stopAdvertisementCapture() {
+        central.stopScan()
+        isCapturingAds = false
+        if advertisements.isEmpty {
+            statusMessage = "没抓到广播，把耳机盒盖打开再试"
+        } else {
+            statusMessage = "抓到 \(advertisements.count) 个设备的广播"
+        }
+    }
+
+    /// 广播报告（纯文本，复制后发给 Muse 分析）
+    func makeAdvertisementReport() -> String {
+        var lines: [String] = []
+        lines.append("蓝牙广播报告")
+        lines.append("抓到 \(advertisements.count) 个设备")
+        lines.append("")
+        for ad in advertisements {
+            lines.append("设备：\(ad.name ?? "未知")")
+            lines.append("标识：\(ad.peripheralID.uuidString)")
+            lines.append("信号：\(ad.rssi) dBm")
+            if !ad.serviceUUIDs.isEmpty {
+                lines.append("服务 UUID：\(ad.serviceUUIDs.joined(separator: ", "))")
+            }
+            lines.append("厂商数据：\(ad.manufacturerHex)")
+            if let battery = ad.airPodsBattery {
+                lines.append("AirPods 电量：\(battery)")
+            }
+            lines.append("")
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - 连接
@@ -241,6 +334,31 @@ extension BluetoothManager: CBCentralManagerDelegate {
         discovered.sort { a, b in
             if a.isTarget != b.isTarget { return a.isTarget }
             return a.rssi > b.rssi
+        }
+        // 抓广播模式：记录厂商数据（AirPods 电量就在里面）
+        if isCapturingAds {
+            let manufacturerData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+            let serviceUUIDs = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID])?.map { $0.uuidString } ?? []
+            if let index = advertisements.firstIndex(where: { $0.peripheralID == peripheral.identifier }) {
+                advertisements[index].rssi = RSSI.intValue
+                if advertisements[index].name == nil { advertisements[index].name = name }
+                if let data = manufacturerData, !data.isEmpty { advertisements[index].manufacturerData = data }
+                if !serviceUUIDs.isEmpty { advertisements[index].serviceUUIDs = serviceUUIDs }
+                advertisements[index].lastSeen = Date()
+            } else {
+                advertisements.append(Advertisement(
+                    peripheralID: peripheral.identifier,
+                    name: name,
+                    rssi: RSSI.intValue,
+                    manufacturerData: manufacturerData,
+                    serviceUUIDs: serviceUUIDs
+                ))
+            }
+            // AirPods 置顶，其次按信号强度
+            advertisements.sort { a, b in
+                if a.isAirPods != b.isAirPods { return a.isAirPods }
+                return a.rssi > b.rssi
+            }
         }
     }
 
