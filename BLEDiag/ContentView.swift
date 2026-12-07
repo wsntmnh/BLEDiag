@@ -8,6 +8,51 @@ struct ContentView: View {
     @State private var selectedCharacteristic: DiscoveredCharacteristic?
     @State private var showCopied = false
     @State private var reportText = ""
+    @State private var isReadingAll = false
+    @State private var readAllProgress = ""
+    @State private var readAllTask: Task<Void, Never>?
+
+    /// 依次读取全部可读特征，读完把带值的完整报告复制到剪贴板。
+    /// 每个特征最多等 1 秒回包（等这个特征的新事件，超时就记失败继续下一个）。
+    private func startReadAll() {
+        guard !isReadingAll else { return }
+        let targets = bluetooth.readableCharacteristics
+        guard !targets.isEmpty else { return }
+        isReadingAll = true
+        readAllProgress = "开始读取…"
+        readAllTask = Task {
+            for (index, ch) in targets.enumerated() {
+                if Task.isCancelled { break }
+                readAllProgress = "正在读取 \(index + 1)/\(targets.count)…"
+                let beforeCount = bluetooth.events.count
+                let targetUUID = ch.uuid.uuidString
+                bluetooth.read(ch)
+                var waited = 0.0
+                while waited < 1.0 {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    waited += 0.1
+                    if Task.isCancelled { break }
+                    let newEvents = bluetooth.events.prefix(max(0, bluetooth.events.count - beforeCount))
+                    if newEvents.contains(where: { $0.uuid == targetUUID }) { break }
+                }
+            }
+            let report = bluetooth.makeReport()
+            UIPasteboard.general.string = report
+            readAllProgress = "已读取全部特征，报告已复制"
+            withAnimation { showCopied = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                withAnimation { showCopied = false }
+            }
+            isReadingAll = false
+        }
+    }
+
+    private func stopReadAll() {
+        readAllTask?.cancel()
+        readAllTask = nil
+        isReadingAll = false
+        readAllProgress = "已停止"
+    }
 
     var body: some View {
         NavigationStack {
@@ -136,10 +181,25 @@ struct ContentView: View {
                 } label: {
                     Label("复制报告", systemImage: "doc.on.doc")
                 }
+                Button {
+                    if isReadingAll {
+                        stopReadAll()
+                    } else {
+                        startReadAll()
+                    }
+                } label: {
+                    Label(isReadingAll ? "停止读取" : "读取全部并复制", systemImage: "list.clipboard")
+                }
+                .disabled(bluetooth.services.isEmpty)
+                if !readAllProgress.isEmpty {
+                    Text(readAllProgress)
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                }
             } header: {
                 Text(bluetooth.connectedPeripheral?.name ?? "已连接")
             } footer: {
-                Text("复制报告后发给 Muse，分析盒子开放了哪些通道。")
+                Text("复制报告只含已读到的值；读取全部会把每个可读特征都读一遍，再把带值的完整报告复制出来，发给 Muse 分析。")
             }
 
             Section(header: Text("服务（\(bluetooth.services.count)）")) {
