@@ -238,12 +238,66 @@ let quickSendPresets: [QuickSendPreset] = [
     QuickSendPreset(label: "0902 读车架号", detail: "OBD 09 02", hex: "303930320D"),
 ]
 
+/// 自动扫描的一条结果：哪个命令号有回应，回了什么。
+struct ScanResult: Identifiable {
+    let id = UUID()
+    let command: Int
+    let responseHex: String
+    let responseAscii: String
+}
+
 struct CharacteristicDetailView: View {
     let item: DiscoveredCharacteristic
     @ObservedObject var bluetooth: BluetoothManager
     @Environment(\.dismiss) private var dismiss
     @State private var hexInput = ""
     @State private var writeMessage = ""
+    @State private var isScanning = false
+    @State private var scanProgress = ""
+    @State private var scanResults: [ScanResult] = []
+    @State private var scanTask: Task<Void, Never>?
+
+    /// 自动扫描命令：依次发 [命令][80]（00–FF，跳过 04 复位），每个等 0.8 秒，
+    /// 把不是心跳（80 80 / 00 80）的回包记下来。约 3 分钟。
+    private func startScan() {
+        guard !isScanning else { return }
+        isScanning = true
+        scanResults = []
+        scanProgress = "开始扫描…"
+        scanTask = Task {
+            for cmd in 0...255 where cmd != 0x04 {
+                if Task.isCancelled { break }
+                let beforeCount = bluetooth.events.count
+                let hex = String(format: "%02X80", cmd)
+                _ = bluetooth.write(item.characteristic, hex: hex)
+                scanProgress = String(format: "正在扫描 0x%02X…", cmd)
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                if Task.isCancelled { break }
+                let newCount = max(0, bluetooth.events.count - beforeCount)
+                let newEvents = bluetooth.events.prefix(newCount)
+                let responses = newEvents.filter { ev in
+                    let h = HexUtils.hexString(from: ev.data)
+                    return h != "80 80" && h != "00 80"
+                }
+                if let first = responses.first {
+                    scanResults.append(ScanResult(
+                        command: cmd,
+                        responseHex: HexUtils.hexString(from: first.data),
+                        responseAscii: HexUtils.asciiString(from: first.data)
+                    ))
+                }
+            }
+            scanProgress = "扫描完成，找到 \(scanResults.count) 个有回应的命令"
+            isScanning = false
+        }
+    }
+
+    private func stopScan() {
+        scanTask?.cancel()
+        scanTask = nil
+        isScanning = false
+        scanProgress = "已停止"
+    }
 
     /// 实时值（从 bluetooth.services 里取最新的，避免 sheet 里的副本过期）
     private var live: DiscoveredCharacteristic? {
@@ -339,6 +393,46 @@ struct CharacteristicDetailView: View {
                             }
                         }
                         Text("点一下就发，不用输十六进制。0902 读车架号需要盒子接车。")
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                if item.canWrite {
+                    Section(header: Text("自动扫描命令")) {
+                        if isScanning {
+                            Button("停止扫描", role: .destructive) { stopScan() }
+                        } else {
+                            Button("开始扫描（00–FF，跳过 04）") { startScan() }
+                        }
+                        if !scanProgress.isEmpty {
+                            Text(scanProgress)
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                        if !scanResults.isEmpty {
+                            ForEach(scanResults) { result in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(String(format: "命令 0x%02X", result.command))
+                                        .font(.system(size: 14, design: .monospaced))
+                                        .fontWeight(.semibold)
+                                    Text(result.responseHex)
+                                        .font(.system(size: 13, design: .monospaced))
+                                    if !result.responseAscii.trimmingCharacters(in: .whitespaces).isEmpty {
+                                        Text(result.responseAscii)
+                                            .font(.system(size: 13, design: .monospaced))
+                                            .foregroundColor(.secondary)
+                                    }
+                                }
+                            }
+                            Button("复制扫描结果") {
+                                let lines = scanResults.map { r in
+                                    String(format: "0x%02X -> %@", r.command, r.responseHex)
+                                }
+                                UIPasteboard.general.string = lines.joined(separator: "\n")
+                            }
+                        }
+                        Text("自动把 00 到 FF 都试一遍，约 3 分钟。跳过 04（复位）。只记下有回应的命令，心跳不记。")
                             .font(.system(size: 12))
                             .foregroundColor(.secondary)
                     }
