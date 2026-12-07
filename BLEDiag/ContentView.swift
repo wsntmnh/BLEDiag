@@ -221,6 +221,23 @@ struct ContentView: View {
 
 // MARK: - 特征详情：读取 / 订阅 / 写十六进制
 
+/// 快捷发送预设：点一下就发，不用输十六进制。
+/// ATZ/ATI/ATE0/ATSP0 是 ELM327 指令；0100、0902 是 OBD 指令（0902 读车架号，需接车）。
+struct QuickSendPreset {
+    let label: String
+    let detail: String
+    let hex: String
+}
+
+let quickSendPresets: [QuickSendPreset] = [
+    QuickSendPreset(label: "ATZ 复位", detail: "ATZ", hex: "41545A0D"),
+    QuickSendPreset(label: "ATI 版本", detail: "ATI", hex: "4154490D"),
+    QuickSendPreset(label: "ATE0 关回显", detail: "ATE0", hex: "415445300D"),
+    QuickSendPreset(label: "ATSP0 自动协议", detail: "ATSP0", hex: "41545350300D"),
+    QuickSendPreset(label: "0100 支持项目", detail: "OBD 01 00", hex: "303130300D"),
+    QuickSendPreset(label: "0902 读车架号", detail: "OBD 09 02", hex: "303930320D"),
+]
+
 struct CharacteristicDetailView: View {
     let item: DiscoveredCharacteristic
     @ObservedObject var bluetooth: BluetoothManager
@@ -298,6 +315,31 @@ struct CharacteristicDetailView: View {
                     if !item.canRead && !item.canNotify && !item.canWrite {
                         Text("这个特征不支持读写和订阅，只能看 UUID。")
                             .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                if item.canWrite {
+                    Section(header: Text("快捷发送")) {
+                        ForEach(quickSendPresets, id: \.hex) { preset in
+                            Button {
+                                if bluetooth.write(item.characteristic, hex: preset.hex) {
+                                    writeMessage = "已发送 \(preset.detail)"
+                                } else {
+                                    writeMessage = "发送失败"
+                                }
+                            } label: {
+                                HStack {
+                                    Text(preset.label)
+                                    Spacer()
+                                    Text(preset.detail)
+                                        .font(.system(size: 13, design: .monospaced))
+                                        .foregroundColor(.secondary)
+                                }
+                            }
+                        }
+                        Text("点一下就发，不用输十六进制。0902 读车架号需要盒子接车。")
+                            .font(.system(size: 12))
                             .foregroundColor(.secondary)
                     }
                 }
