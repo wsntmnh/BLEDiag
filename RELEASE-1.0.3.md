@@ -13,7 +13,7 @@
 
 ## 构建
 
-- Actions run（待填），success。未签名 IPA（待填）字节。
+- Actions run 47866513113，success。未签名 IPA 1,604,968 字节。
 - 验证：zip 完整，Info.plist 二进制，bundle/display/version/build 正确
   （com.shidongliang.blediag / 蓝牙诊断 / 1.0.3 / 4），无 CFBundleURLTypes，
   Mach-O arm64。
