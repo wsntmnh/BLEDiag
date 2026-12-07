@@ -1,0 +1,314 @@
+// ContentView.swift — 蓝牙诊断：扫描外设、连接、列出服务与特征、读写/订阅、复制报告。
+// 目标是车易升 OBD 盒子（蓝牙名 CheYiShengH），先摸清它开放了哪些蓝牙通道。
+import SwiftUI
+import UIKit
+
+struct ContentView: View {
+    @StateObject private var bluetooth = BluetoothManager()
+    @State private var selectedCharacteristic: DiscoveredCharacteristic?
+    @State private var showCopied = false
+    @State private var reportText = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                statusBar
+                if bluetooth.connectedPeripheral == nil {
+                    scanView
+                } else {
+                    connectedView
+                }
+            }
+            .navigationTitle("蓝牙诊断")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(item: $selectedCharacteristic) { item in
+                CharacteristicDetailView(item: item, bluetooth: bluetooth)
+            }
+            .overlay {
+                if showCopied {
+                    Text("报告已复制")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+                        .background(Capsule().fill(Color.black.opacity(0.8)))
+                        .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    // MARK: - 状态栏
+
+    private var statusBar: some View {
+        HStack {
+            Circle()
+                .fill(bluetooth.bluetoothState == .poweredOn ? Color.green : Color.red)
+                .frame(width: 10, height: 10)
+            Text(bluetooth.statusMessage.isEmpty ? "蓝牙状态未知" : bluetooth.statusMessage)
+                .font(.system(size: 13))
+                .foregroundColor(.secondary)
+                .lineLimit(2)
+            Spacer()
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+        .background(Color(.systemGroupedBackground))
+    }
+
+    // MARK: - 扫描页
+
+    private var scanView: some View {
+        List {
+            Section {
+                Button {
+                    if bluetooth.isScanning {
+                        bluetooth.stopScan()
+                    } else {
+                        bluetooth.startScan()
+                    }
+                } label: {
+                    HStack {
+                        Spacer()
+                        Text(bluetooth.isScanning ? "停止扫描" : "开始扫描")
+                            .font(.system(size: 17, weight: .semibold))
+                        Spacer()
+                    }
+                }
+                .disabled(bluetooth.bluetoothState != .poweredOn)
+            } footer: {
+                Text("盒子通电后点开始扫描，蓝牙名 CheYiShengH 会置顶显示。点设备名连接。")
+            }
+
+            if !bluetooth.discovered.isEmpty {
+                Section(header: Text("发现的设备（\(bluetooth.discovered.count)）")) {
+                    ForEach(bluetooth.discovered) { item in
+                        Button {
+                            bluetooth.connect(item)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text(item.name ?? "未知设备")
+                                            .font(.system(size: 16, weight: item.isTarget ? .bold : .regular))
+                                        if item.isTarget {
+                                            Text("目标")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundColor(.white)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Capsule().fill(Color.blue))
+                                        }
+                                    }
+                                    Text(item.id.uuidString)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                Text("\(item.rssi) dBm")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 已连接页
+
+    private var connectedView: some View {
+        List {
+            Section {
+                Button(role: .destructive) {
+                    bluetooth.disconnect()
+                } label: {
+                    Text("断开连接")
+                }
+                Button {
+                    reportText = bluetooth.makeReport()
+                    UIPasteboard.general.string = reportText
+                    withAnimation { showCopied = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                        withAnimation { showCopied = false }
+                    }
+                } label: {
+                    Label("复制报告", systemImage: "doc.on.doc")
+                }
+            } header: {
+                Text(bluetooth.connectedPeripheral?.name ?? "已连接")
+            } footer: {
+                Text("复制报告后发给 Muse，分析盒子开放了哪些通道。")
+            }
+
+            Section(header: Text("服务（\(bluetooth.services.count)）")) {
+                if bluetooth.services.isEmpty {
+                    Text("正在发现服务…")
+                        .foregroundColor(.secondary)
+                }
+                ForEach(bluetooth.services) { service in
+                    DisclosureGroup {
+                        if service.characteristics.isEmpty {
+                            Text("无特征")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                        ForEach(service.characteristics) { ch in
+                            Button {
+                                selectedCharacteristic = ch
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text(ch.shortName)
+                                            .font(.system(size: 15, weight: .medium))
+                                        Spacer()
+                                        Text(ch.propertiesText)
+                                            .font(.system(size: 12))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Text(ch.uuidString)
+                                        .font(.system(size: 11))
+                                        .foregroundColor(.secondary)
+                                    if let value = ch.value, !value.isEmpty {
+                                        Text(HexUtils.hexString(from: value))
+                                            .font(.system(size: 12, design: .monospaced))
+                                            .foregroundColor(.blue)
+                                            .lineLimit(2)
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(service.shortName)
+                                .font(.system(size: 16, weight: .medium))
+                            Text(service.uuidString)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                            Text("\(service.characteristics.count) 个特征")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+
+            if !bluetooth.events.isEmpty {
+                Section(header: Text("收到的数据（最新在前）")) {
+                    ForEach(bluetooth.events.prefix(20)) { event in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(event.kind == .notify ? "通知" : "读取")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundColor(event.kind == .notify ? .orange : .blue)
+                                Text(event.uuid)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                            }
+                            Text(HexUtils.hexString(from: event.data))
+                                .font(.system(size: 12, design: .monospaced))
+                            Text(HexUtils.asciiString(from: event.data))
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 特征详情：读取 / 订阅 / 写十六进制
+
+struct CharacteristicDetailView: View {
+    let item: DiscoveredCharacteristic
+    @ObservedObject var bluetooth: BluetoothManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var hexInput = ""
+    @State private var writeMessage = ""
+
+    /// 实时值（从 bluetooth.services 里取最新的，避免 sheet 里的副本过期）
+    private var live: DiscoveredCharacteristic? {
+        for service in bluetooth.services {
+            if let found = service.characteristics.first(where: { $0.characteristic === item.characteristic }) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section(header: Text("特征")) {
+                    LabeledContent("名称", value: item.shortName)
+                    LabeledContent("UUID", value: item.uuidString)
+                    LabeledContent("属性", value: item.propertiesText)
+                    if let value = live?.value, !value.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("当前值")
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                            Text(HexUtils.hexString(from: value))
+                                .font(.system(size: 14, design: .monospaced))
+                            Text(HexUtils.asciiString(from: value))
+                                .font(.system(size: 14, design: .monospaced))
+                                .foregroundColor(.secondary)
+                        }
+                    } else {
+                        Text("暂无数据，点读取或订阅通知")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                    }
+                }
+
+                Section(header: Text("操作")) {
+                    if item.canRead {
+                        Button("读取") {
+                            bluetooth.read(item.characteristic)
+                        }
+                    }
+                    if item.canNotify {
+                        Button((live?.notifying ?? false) ? "取消订阅" : "订阅通知") {
+                            bluetooth.setNotify(item.characteristic, enabled: !(live?.notifying ?? false))
+                        }
+                    }
+                    if item.canWrite {
+                        TextField("十六进制，如 010203", text: $hexInput)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .font(.system(size: 15, design: .monospaced))
+                        Button("发送") {
+                            if bluetooth.write(item.characteristic, hex: hexInput) {
+                                writeMessage = "已发送"
+                            } else {
+                                writeMessage = "发送失败：检查十六进制格式"
+                            }
+                        }
+                        if !writeMessage.isEmpty {
+                            Text(writeMessage)
+                                .font(.system(size: 13))
+                                .foregroundColor(.secondary)
+                        }
+                        Text("注意：往盒子写数据有风险，只在明确知道指令含义时用。")
+                            .font(.system(size: 12))
+                            .foregroundColor(.orange)
+                    }
+                    if !item.canRead && !item.canNotify && !item.canWrite {
+                        Text("这个特征不支持读写和订阅，只能看 UUID。")
+                            .font(.system(size: 13))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .navigationTitle("特征详情")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
+    }
+}
