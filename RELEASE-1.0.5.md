@@ -15,7 +15,10 @@
 
 ## 构建
 
-- （待填：Actions run、IPA 大小、验证结果）
+- Actions run 48007576755（workflow_dispatch，commit 808d8b2b），macos-26 构建成功，含单元测试编译检查。
+- 产物 BLEDiag-unsigned.ipa 1,627,285 字节，包内版本 1.0.5 (build 6)，Bundle ID com.shidongliang.blediag。
+- 真机 AirPods Pro 2 广播样本回归：左 50% · 右 30% · 盒 —（未知），与 iOS 电池小组件一致。
+- 待真机对照：左右是否需按 0x20 翻转位互换，装机后对照自己耳机广播确认。
 
 ## 交付
 
