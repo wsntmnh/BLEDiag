@@ -67,24 +67,55 @@ struct Advertisement: Identifiable {
         return HexUtils.hexString(from: data)
     }
 
-    /// Apple AirPods 广播解码（厂商 0x004C，类型 0x07）。
-    /// 格式（公开逆向结果）：4C 00 | 07 | 19 | … | 左电量 | 右电量 | 盒电量 | …
-    /// 电量字节：第 10 / 11 / 12 字节（从厂商数据开头数），低 4 位是电量（0–10，×10 得百分比，
-    /// 0xF 表示未连接），bit7（0x80）表示正在充电。
+    /// Apple AirPods 广播解码（厂商 0x004C，类型 0x07，Proximity Pairing）。
+    /// 厂商数据（含 4C 00 公司 ID）布局：
+    ///   [0..1] 4C 00 公司 ID（小端）
+    ///   [2]    0x07 消息类型
+    ///   [3]    0x19 长度
+    ///   [4]    0x01 前缀
+    ///   [5..6] 型号
+    ///   [7]    状态位：0x20 = 主耳为左耳，0x40 = 盒内上下文
+    ///   [8]    电量：低半字节=主耳，高半字节=副耳（0–10 ×10%，11–15 未知）
+    ///   [9]    充电：低半字节=盒电量；0x10 主耳充电，0x20 副耳充电，0x40 盒充电
+    ///   [10]   盒盖
     var airPodsBattery: String? {
-        guard let data = manufacturerData, data.count >= 13 else { return nil }
+        guard let data = manufacturerData, data.count >= 10 else { return nil }
         // 前两字节是厂商 ID（小端 4C 00 = Apple 0x004C），第三字节是类型 0x07
         guard data[0] == 0x4C, data[1] == 0x00, data[2] == 0x07 else { return nil }
-        func decode(_ byte: UInt8) -> String {
-            let level = byte & 0x0F
-            let charging = (byte & 0x80) != 0
-            if level == 0x0F { return "—" }
-            return "\(level * 10)%\(charging ? "⚡" : "")"
+
+        // 半字节电量：0–10 为档位（×10%），11–15 表示未知/未连接
+        func percent(_ nibble: UInt8) -> Int? {
+            guard nibble <= 10 else { return nil }
+            return Int(nibble) * 10
         }
-        let left = decode(data[10])
-        let right = decode(data[11])
-        let case_ = decode(data[12])
-        return "左 \(left) · 右 \(right) · 盒 \(case_)"
+
+        let status = data[7]
+        let battery = data[8]
+        let charge = data[9]
+        // 0x20 置位时主耳是左耳，否则主耳是右耳
+        let flipped = (status & 0x20) != 0
+
+        let primary = battery & 0x0F
+        let secondary = battery >> 4
+        let primaryCharging = (charge & 0x10) != 0
+        let secondaryCharging = (charge & 0x20) != 0
+        let caseCharging = (charge & 0x40) != 0
+        let caseNibble = charge & 0x0F
+
+        let leftNibble = flipped ? primary : secondary
+        let rightNibble = flipped ? secondary : primary
+        let leftCharging = flipped ? primaryCharging : secondaryCharging
+        let rightCharging = flipped ? secondaryCharging : primaryCharging
+
+        func side(_ nibble: UInt8, _ charging: Bool) -> String {
+            guard let p = percent(nibble) else { return "—" }
+            return "\(p)%\(charging ? "⚡" : "")"
+        }
+        let caseText: String = {
+            guard let p = percent(caseNibble) else { return "—" }
+            return "\(p)%\(caseCharging ? "⚡" : "")"
+        }()
+        return "左 \(side(leftNibble, leftCharging)) · 右 \(side(rightNibble, rightCharging)) · 盒 \(caseText)"
     }
 
     /// 是否是 AirPods 广播

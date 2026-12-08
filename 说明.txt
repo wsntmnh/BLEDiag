@@ -1,6 +1,6 @@
 蓝牙诊断 BLEDiag — iOS 蓝牙诊断工具
 
-版本：1.0.4 (build 5)
+版本：1.0.5 (build 6)
 Bundle ID：com.shidongliang.blediag
 显示名：蓝牙诊断
 
