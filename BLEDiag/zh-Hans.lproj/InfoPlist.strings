@@ -1,0 +1,2 @@
+CFBundleDisplayName = "蓝牙诊断";
+NSBluetoothAlwaysUsageDescription = "扫描并连接蓝牙设备，查看蓝牙服务";
