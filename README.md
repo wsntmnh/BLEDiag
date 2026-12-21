@@ -30,4 +30,4 @@ python3 blediag_api.py build-ipa --public   # via the registered custom.github c
 
 ## Version
 
-1.0.0 (build 1). Bundle ID `com.shidongliang.blediag`，显示名 蓝牙诊断。
+1.1.0 正式版 (build 6). Bundle ID `com.shidongliang.blediag`，显示名 蓝牙诊断。
