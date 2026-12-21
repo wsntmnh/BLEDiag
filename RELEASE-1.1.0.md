@@ -34,10 +34,16 @@
 - 死代码清理：connectionState 改为 UI 实际读取（连接中横幅/禁用态）；
   删 serviceIndexByUUID、reportText、Advertisement.lastSeen、BLEEvent.time；
   pendingPeripheral 改为回调身份核对与超时/取消的依据。
-- zh-Hans 本地化声明：knownRegions 加入 "zh-Hans"（系统弹窗/摇一摇撤销显示中文）。
+- zh-Hans 本地化声明：knownRegions 加入 "zh-Hans" + zh-Hans.lproj/InfoPlist.strings
+  （已验证打进 IPA；系统弹窗/摇一摇撤销显示中文）。
 
 ## 构建
-- 待构建后回填。
+- Actions 并行竞速：首轮 run 50857330459 success（同批 3 个排队被 GitHub 取消，
+  非代码失败）；补 zh-Hans.lproj 后重打，胜出 run 50858785192 success，其余取消。
+  含 build-for-testing 编译检查（单测只编译、未在模拟器运行）。
+- 验证：zip 完整，Info.plist 二进制，bundle/display/version/build 正确
+  （com.shidongliang.blediag / 蓝牙诊断 / 1.1.0 / 6），含 zh-Hans.lproj，
+  无 CFBundleURLTypes，Mach-O arm64，未签名。IPA 1,638,556 字节。
 
 ## 交付
 - ~/workspace/your_files/蓝牙诊断 1.1.0 正式版.ipa
