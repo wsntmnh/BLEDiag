@@ -1,6 +1,6 @@
 蓝牙诊断 BLEDiag — iOS 蓝牙诊断工具
 
-版本：1.0.5 (build 6)
+版本：1.1.0 正式版 (build 6)
 Bundle ID：com.shidongliang.blediag
 显示名：蓝牙诊断
 
@@ -18,3 +18,7 @@ Bundle ID：com.shidongliang.blediag
 
 安装：未签名 IPA，用 Sideloadly / AltStore 以 Apple ID 自签安装。
 首次打开会请求蓝牙权限。
+
+1.1.0 正式版修复：标准 UUID 中文名（短形式）正常显示；断开后迟到回调不再崩溃/串话；
+扫描与抓广播互斥；蓝牙关开后按钮状态恢复；连接 15 秒超时、可取消、防连点；
+“停止读取”不再覆盖剪贴板；写入按 MTU 分片；读取失败有提示；广播列表封顶 100。
