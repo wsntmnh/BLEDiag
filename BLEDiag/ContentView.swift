@@ -7,13 +7,14 @@ struct ContentView: View {
     @StateObject private var bluetooth = BluetoothManager()
     @State private var selectedCharacteristic: DiscoveredCharacteristic?
     @State private var showCopied = false
-    @State private var reportText = ""
     @State private var isReadingAll = false
     @State private var readAllProgress = ""
     @State private var readAllTask: Task<Void, Never>?
 
     /// 依次读取全部可读特征，读完把带值的完整报告复制到剪贴板。
-    /// 每个特征最多等 1 秒回包（等这个特征的新事件，超时就记失败继续下一个）。
+    /// 每个特征最多等 1 秒回包（等这个特征的新事件，含读取失败事件，超时继续下一个）。
+    /// 差量判定用事件序号，不用 events.count（满 100 条后 count 不变，判定会失效）。
+    /// 点“停止读取”后绝不复制报告，不覆盖剪贴板里原有的内容。
     private func startReadAll() {
         guard !isReadingAll else { return }
         let targets = bluetooth.readableCharacteristics
@@ -23,35 +24,40 @@ struct ContentView: View {
         readAllTask = Task {
             for (index, ch) in targets.enumerated() {
                 if Task.isCancelled { break }
+                if bluetooth.connectedPeripheral == nil { break }
                 readAllProgress = "正在读取 \(index + 1)/\(targets.count)…"
-                let beforeCount = bluetooth.events.count
-                let targetUUID = ch.uuid.uuidString
+                let beforeSequence = bluetooth.latestEventSequence
                 bluetooth.read(ch)
                 var waited = 0.0
                 while waited < 1.0 {
                     try? await Task.sleep(nanoseconds: 100_000_000)
                     waited += 0.1
                     if Task.isCancelled { break }
-                    let newEvents = bluetooth.events.prefix(max(0, bluetooth.events.count - beforeCount))
-                    if newEvents.contains(where: { $0.uuid == targetUUID }) { break }
+                    // 按特征对象身份判定，重复 UUID 的特征不会互相冒充
+                    if bluetooth.events.contains(where: { $0.sequence > beforeSequence && $0.characteristic === ch }) { break }
                 }
             }
-            let report = bluetooth.makeReport()
-            UIPasteboard.general.string = report
-            readAllProgress = "已读取全部特征，报告已复制"
-            withAnimation { showCopied = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
-                withAnimation { showCopied = false }
+            if Task.isCancelled {
+                readAllProgress = "已停止，报告未复制"
+            } else if bluetooth.connectedPeripheral == nil {
+                readAllProgress = "已断开，报告未复制"
+            } else {
+                UIPasteboard.general.string = bluetooth.makeReport()
+                readAllProgress = "已读取全部特征，报告已复制"
+                withAnimation { showCopied = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    withAnimation { showCopied = false }
+                }
             }
             isReadingAll = false
+            readAllTask = nil
         }
     }
 
     private func stopReadAll() {
+        // 只发取消信号；任务退出时自己收尾（不复制报告），避免与新一轮读取互相踩状态
         readAllTask?.cancel()
-        readAllTask = nil
-        isReadingAll = false
-        readAllProgress = "已停止"
+        readAllProgress = "正在停止…"
     }
 
     var body: some View {
@@ -105,6 +111,21 @@ struct ContentView: View {
 
     private var scanView: some View {
         List {
+            if bluetooth.connectionState == .connecting {
+                Section {
+                    HStack {
+                        ProgressView()
+                        Text("正在连接 \(bluetooth.connectingName ?? "设备")…")
+                        Spacer()
+                        Button("取消连接", role: .destructive) {
+                            bluetooth.cancelConnecting()
+                        }
+                    }
+                } footer: {
+                    Text("连接中不能点其它设备；\(Int(BluetoothManager.connectTimeoutSeconds)) 秒无响应会自动取消。")
+                }
+            }
+
             Section {
                 Button {
                     if bluetooth.isScanning {
@@ -120,7 +141,7 @@ struct ContentView: View {
                         Spacer()
                     }
                 }
-                .disabled(bluetooth.bluetoothState != .poweredOn)
+                .disabled(bluetooth.bluetoothState != .poweredOn || bluetooth.connectionState == .connecting)
             } footer: {
                 Text("盒子通电后点开始扫描，蓝牙名 CheYiShengH 会置顶显示。点设备名连接。")
             }
@@ -155,6 +176,7 @@ struct ContentView: View {
                                     .foregroundColor(.secondary)
                             }
                         }
+                        .disabled(bluetooth.connectionState == .connecting)
                     }
                 }
             }
@@ -174,7 +196,7 @@ struct ContentView: View {
                         Spacer()
                     }
                 }
-                .disabled(bluetooth.bluetoothState != .poweredOn)
+                .disabled(bluetooth.bluetoothState != .poweredOn || bluetooth.connectionState == .connecting)
                 if !bluetooth.advertisements.isEmpty {
                     Button {
                         UIPasteboard.general.string = bluetooth.makeAdvertisementReport()
@@ -242,8 +264,7 @@ struct ContentView: View {
                     Text("断开连接")
                 }
                 Button {
-                    reportText = bluetooth.makeReport()
-                    UIPasteboard.general.string = reportText
+                    UIPasteboard.general.string = bluetooth.makeReport()
                     withAnimation { showCopied = true }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
                         withAnimation { showCopied = false }
@@ -329,14 +350,14 @@ struct ContentView: View {
                     ForEach(bluetooth.events.prefix(20)) { event in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(event.kind == .notify ? "通知" : "读取")
+                                Text(event.kind == .notify ? "通知" : (event.kind == .error ? "失败" : "读取"))
                                     .font(.system(size: 12, weight: .bold))
-                                    .foregroundColor(event.kind == .notify ? .orange : .blue)
+                                    .foregroundColor(event.kind == .notify ? .orange : (event.kind == .error ? .red : .blue))
                                 Text(event.uuid)
                                     .font(.system(size: 11))
                                     .foregroundColor(.secondary)
                             }
-                            Text(HexUtils.hexString(from: event.data))
+                            Text(event.kind == .error ? "读取失败，见上方状态栏" : HexUtils.hexString(from: event.data))
                                 .font(.system(size: 12, design: .monospaced))
                             Text(HexUtils.asciiString(from: event.data))
                                 .font(.system(size: 12, design: .monospaced))
@@ -397,15 +418,16 @@ struct CharacteristicDetailView: View {
         scanTask = Task {
             for cmd in 0...255 where cmd != 0x04 {
                 if Task.isCancelled { break }
-                let beforeCount = bluetooth.events.count
+                let beforeSequence = bluetooth.latestEventSequence
                 let hex = String(format: "%02X80", cmd)
                 _ = bluetooth.write(item.characteristic, hex: hex)
                 scanProgress = String(format: "正在扫描 0x%02X…", cmd)
                 try? await Task.sleep(nanoseconds: 800_000_000)
                 if Task.isCancelled { break }
-                let newCount = max(0, bluetooth.events.count - beforeCount)
-                let newEvents = bluetooth.events.prefix(newCount)
+                // 用事件序号取新增事件（满 100 条后 count 不变）；失败事件不算回应
+                let newEvents = bluetooth.events.filter { $0.sequence > beforeSequence }
                 let responses = newEvents.filter { ev in
+                    guard ev.kind != .error else { return false }
                     let h = HexUtils.hexString(from: ev.data)
                     return h != "80 80" && h != "00 80"
                 }
@@ -417,16 +439,19 @@ struct CharacteristicDetailView: View {
                     ))
                 }
             }
-            scanProgress = "扫描完成，找到 \(scanResults.count) 个有回应的命令"
+            if Task.isCancelled {
+                scanProgress = "已停止，找到 \(scanResults.count) 个有回应的命令"
+            } else {
+                scanProgress = "扫描完成，找到 \(scanResults.count) 个有回应的命令"
+            }
             isScanning = false
+            scanTask = nil
         }
     }
 
     private func stopScan() {
         scanTask?.cancel()
-        scanTask = nil
-        isScanning = false
-        scanProgress = "已停止"
+        scanProgress = "正在停止…"
     }
 
     /// 实时值（从 bluetooth.services 里取最新的，避免 sheet 里的副本过期）
@@ -465,6 +490,11 @@ struct CharacteristicDetailView: View {
                 }
 
                 Section(header: Text("操作")) {
+                    if bluetooth.connectedPeripheral == nil {
+                        Text("已断开连接，操作不可用。关掉本页重新连接。")
+                            .font(.system(size: 13))
+                            .foregroundColor(.orange)
+                    }
                     if item.canRead {
                         Button("读取") {
                             bluetooth.read(item.characteristic)
